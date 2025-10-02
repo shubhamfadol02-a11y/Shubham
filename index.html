@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="mr">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Emergency Send</title>
+<style>
+  body{font-family:Arial,Helvetica,sans-serif;padding:16px;max-width:800px;margin:auto;background:#f7f9fb}
+  h1{color:#0b3558}
+  .btn{background:#0b3558;color:#fff;padding:12px 14px;border-radius:8px;border:0;cursor:pointer}
+  .warn{background:#b81d13}
+  .small{font-size:13px;color:#333}
+  input,textarea{width:100%;padding:8px;margin:6px 0;border-radius:6px;border:1px solid #ddd}
+</style>
+</head>
+<body>
+  <h1>Emergency — Send Photo, Voice & Location</h1>
+  <p class="small"> enjoy it (hallo).</p>
+
+  <label>तुझे नाव (optional)</label>
+  <input id="name" placeholder="उदा. Meera" />
+
+  <label>Phone (optional)</label>
+  <input id="phone" placeholder="+91xxxxxxxxxx" />
+
+  <div style="margin:10px 0">
+    <button id="sendBtn" class="btn warn">Send Emergency (Capture & Upload)</button>
+  </div>
+
+  <div id="status" class="small"></div>
+
+<script>
+/* --- तुझा Apps Script Web App URL --- */
+const UPLOAD_URL = 'https://script.google.com/macros/s/AKfycbxQxEihipvATVoIkhwAmsfQLh9-vYmoC7mPa8T5C_l3VsUCy2O63wAji-a8PlIKehY6/exec';
+
+async function setStatus(msg){ document.getElementById('status').textContent = msg; }
+
+function getDeviceInfo(){
+  return {
+    userAgent: navigator.userAgent,
+    platform: navigator.platform,
+    language: navigator.language,
+    screen: { width: screen.width, height: screen.height }
+  };
+}
+
+function blobToBase64(blob){
+  return new Promise((res, rej)=>{
+    const r = new FileReader();
+    r.onload = ()=> res(r.result);
+    r.onerror = rej;
+    r.readAsDataURL(blob);
+  });
+}
+
+async function captureImage(){
+  try{
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+    const track = stream.getVideoTracks()[0];
+    const imageCapture = new ImageCapture(track);
+    const photo = await imageCapture.takePhoto();
+    track.stop();
+    const arr = await blobToBase64(photo);
+    return { base64: arr.split(',')[1], type: photo.type || 'image/jpeg' };
+  }catch(e){ console.warn(e); return null; }
+}
+
+async function captureAudio(){
+  try{
+    const s = await navigator.mediaDevices.getUserMedia({ audio:true });
+    return await new Promise((resolve)=>{
+      const mr = new MediaRecorder(s); const chunks=[];
+      mr.ondataavailable = e=>chunks.push(e.data);
+      mr.onstop = async ()=>{
+        const blob=new Blob(chunks,{type:chunks[0]?.type||'audio/webm'});
+        s.getTracks().forEach(t=>t.stop());
+        const base=await blobToBase64(blob);
+        resolve({ base64: base.split(',')[1], type: blob.type });
+      };
+      mr.start(); setTimeout(()=>mr.stop(),4000);
+    });
+  }catch(e){ console.warn(e); return null; }
+}
+
+async function getLocation(){
+  return new Promise(res=>{
+    if(!navigator.geolocation) return res(null);
+    navigator.geolocation.getCurrentPosition(
+      pos=>res([pos.coords.latitude,pos.coords.longitude]),
+      ()=>res(null),
+      {enableHighAccuracy:true,timeout:10000});
+  });
+}
+
+async function sendEmergency(){
+  setStatus('Capturing...');
+  const [img,aud,loc]=await Promise.all([captureImage(),captureAudio(),getLocation()]);
+  const payload={ name:document.getElementById('name').value, phone:document.getElementById('phone').value,
+    deviceInfo:getDeviceInfo(), location:loc, imageBase64:img?img.base64:null, imageType:img?img.type:null,
+    audioBase64:aud?aud.base64:null, audioType:aud?aud.type:null };
+  try{
+    const resp=await fetch(UPLOAD_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+    const j=await resp.json();
+    if(j.status==='ok'){ setStatus('Uploaded. Help on way.'); alert('Emergency data sent.'); }
+    else{ alert('Error: '+JSON.stringify(j)); }
+  }catch(err){ alert('Failed: '+err); }
+}
+
+document.getElementById('sendBtn').addEventListener('click', sendEmergency);
+</script>
+</body>
+</html>
